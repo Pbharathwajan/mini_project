@@ -306,7 +306,7 @@ def blockwise_process(image_path, block_size=8, ITER_max=1, decrypt_en=True):
     print("Saved img_enc.png and img_dec.png")
 
 if __name__ == "__main__":
-    image_path = "img128.png        "
+    image_path = "img128.png"
     block_size = 8
     ITER_max = 1
     decrypt_en = True
