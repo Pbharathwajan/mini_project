@@ -1,13 +1,16 @@
-# Fully Corrected blah2.py with Verification after Decryption
+# Fully Corrected blah2.py with Formatted Timer (Minutes + Seconds) and QFT Decomposition Fix
 
 import numpy as np
 from scipy.integrate import solve_ivp
 from PIL import Image
 import os
 import math
+import time
+from concurrent.futures import ThreadPoolExecutor
 from qiskit import QuantumCircuit, QuantumRegister, ClassicalRegister
 from qiskit_aer import AerSimulator
 from qiskit.circuit.library import QFT
+from progress.bar import Bar
 
 # Chaotic system definition
 def chaotic_system(t, state, a=1, b=0.6, c=47, d=0.5):
@@ -88,11 +91,9 @@ def build_encryption_circuit_for_block(data, ITER=1):
 def build_decryption_circuit_for_block(qc_encrypted, Kxor, Kr, Kc, n, q):
     qr = qc_encrypted.qubits[:2*n+q]
 
-    # Undo XOR diffusion (XOR again)
     for i in range(q):
         qc_encrypted.x(qr[i])
 
-    # Undo scrambling
     xr = qr[q+n : q+2*n]
     yr = qr[q : q+n]
 
@@ -130,32 +131,23 @@ def verify_blocks(original_image_path, decrypted_image_path, block_size=8):
         print("❌ Verification failed: Some pixels do not match.")
         return False
 
-# Blockwise process for entire image
-def blockwise_process(image_path, block_size=8, ITER_max=1, decrypt_en=True):
-    im = Image.open(image_path).convert('L')
-    width, height = im.size
-    assert width == height, "Image must be square"
-    assert width % block_size == 0, "Dimensions must be multiples of block size"
-    num_blocks = width // block_size
-
-    temp_dir = "temp"
-    enc_dir = os.path.join(temp_dir, "encrypted_images")
-    os.makedirs(enc_dir, exist_ok=True)
-
-    enc_full = Image.new('L', (width, height))
-
-    for i in range(num_blocks):
-        for j in range(num_blocks):
-            block = im.crop((j*block_size, i*block_size, (j+1)*block_size, (i+1)*block_size))
+# Worker function for batch of 2x2 blocks
+def process_batch(i, j, im, block_size, ITER_max, enc_dir, enc_full):
+    backend = AerSimulator()
+    for di in range(2):
+        for dj in range(2):
+            if (i+di)*block_size >= im.size[1] or (j+dj)*block_size >= im.size[0]:
+                continue
+            block = im.crop(((j+dj)*block_size, (i+di)*block_size, (j+dj+1)*block_size, (i+di+1)*block_size))
             block_data = np.array(block)
             qc, Kxor, Kr, Kc, n, q = build_encryption_circuit_for_block(block_data, ITER=ITER_max)
 
             qc = build_decryption_circuit_for_block(qc, Kxor, Kr, Kc, n, q)
+            qc = qc.decompose(reps=10)  # Decompose QFT gates!
             cr = ClassicalRegister(2*n+q)
             qc.add_register(cr)
             qc.measure(qc.qubits[:2*n+q], cr)
 
-            backend = AerSimulator()
             job = backend.run(qc, shots=1)
             result = job.result()
             counts = result.get_counts()
@@ -170,15 +162,50 @@ def blockwise_process(image_path, block_size=8, ITER_max=1, decrypt_en=True):
                     block_enc[row, col] = intensity
 
             enc_block = Image.fromarray(block_enc)
-            enc_block_path = os.path.join(enc_dir, f"block_enc_{i}_{j}.png")
+            enc_block_path = os.path.join(enc_dir, f"block_enc_{i+di}_{j+dj}.png")
             enc_block.save(enc_block_path)
-            enc_full.paste(enc_block, (j*block_size, i*block_size))
+            enc_full.paste(enc_block, ((j+dj)*block_size, (i+di)*block_size))
 
+# Blockwise process using 2x2 batching with runtime timer
+def blockwise_process(image_path, block_size=8, ITER_max=1, decrypt_en=True):
+    start_time = time.time()
+
+    im = Image.open(image_path).convert('L')
+    width, height = im.size
+    assert width == height, "Image must be square"
+    assert width % block_size == 0, "Dimensions must be multiples of block size"
+    num_blocks = width // block_size
+
+    temp_dir = "temp"
+    enc_dir = os.path.join(temp_dir, "encrypted_images")
+    os.makedirs(enc_dir, exist_ok=True)
+
+    enc_full = Image.new('L', (width, height))
+
+    print("\n🔴 Encrypting blocks in 2x2 batches...")
+    enc_bar = Bar('Encryption', max=(num_blocks//2)*(num_blocks//2), suffix='%(percent)d%%')
+
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        futures = []
+        for i in range(0, num_blocks, 2):
+            for j in range(0, num_blocks, 2):
+                futures.append(executor.submit(process_batch, i, j, im, block_size, ITER_max, enc_dir, enc_full))
+        for f in futures:
+            f.result()
+            enc_bar.next()
+
+    enc_bar.finish()
     enc_full.save("img_enc.png")
-    print("Saved img_enc.png")
+    print("\nSaved img_enc.png")
 
     # Verification call
     verify_blocks(image_path, 'img_enc.png', block_size)
+
+    end_time = time.time()
+    elapsed = end_time - start_time
+    minutes = int(elapsed // 60)
+    seconds = int(elapsed % 60)
+    print(f"\nTotal encryption-decryption runtime: {minutes} minutes {seconds} seconds")
 
 if __name__ == '__main__':
     image_path = 'img128.png'
