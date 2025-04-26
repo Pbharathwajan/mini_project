@@ -1,4 +1,4 @@
-# Fully Optimized blah2.py with 2x2 Block Bundling for High-Core CPU
+# Fully Optimized blah2.py with 4x4 Block Bundling for High-Core CPU
 
 import numpy as np
 from scipy.integrate import solve_ivp
@@ -106,7 +106,7 @@ def build_decryption_circuit_for_block(qc_encrypted, Kxor, Kr, Kc, n, q):
 
     return qc_encrypted
 
-# Worker function for bundled 2x2 blocks
+# Worker function for bundled 4x4 blocks
 def process_batch(args):
     batch_coords, block_size, im_array, ITER_max = args
     backend = AerSimulator()
@@ -165,7 +165,7 @@ def verify_blocks(original_image_path, decrypted_image_path, block_size=16):
         print("Verification failed: Some pixels do not match.")
         return False
 
-# Blockwise process using multiprocessing with 2x2 bundling
+# Blockwise process using multiprocessing with 4x4 bundling
 def blockwise_process(image_path, block_size=16, ITER_max=1, decrypt_en=True):
     start_time = time.time()
 
@@ -182,16 +182,16 @@ def blockwise_process(image_path, block_size=16, ITER_max=1, decrypt_en=True):
 
     enc_full = Image.new('L', (width, height))
 
-    print("Encrypting blocks with multiprocessing and 2x2 bundling...")
+    print("Encrypting blocks with multiprocessing and 4x4 bundling...")
 
     pool = multiprocessing.Pool(processes=12)
 
     batches = []
-    for i in range(0, num_blocks, 2):
-        for j in range(0, num_blocks, 2):
+    for i in range(0, num_blocks, 4):
+        for j in range(0, num_blocks, 4):
             batch = []
-            for di in range(2):
-                for dj in range(2):
+            for di in range(4):
+                for dj in range(4):
                     batch.append((i+di, j+dj))
             batches.append((batch, block_size, im_array, ITER_max))
 
