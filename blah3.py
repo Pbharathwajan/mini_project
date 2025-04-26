@@ -1,4 +1,4 @@
-# Fully Corrected blah2.py with 16x16 Block Size and Optimized Multiprocessing
+# Fully Optimized blah2.py with 2x2 Block Bundling for High-Core CPU
 
 import numpy as np
 from scipy.integrate import solve_ivp
@@ -106,35 +106,38 @@ def build_decryption_circuit_for_block(qc_encrypted, Kxor, Kr, Kc, n, q):
 
     return qc_encrypted
 
-# Worker function for batch processing
+# Worker function for bundled 2x2 blocks
 def process_batch(args):
-    i, j, block_size, im_array, ITER_max = args
+    batch_coords, block_size, im_array, ITER_max = args
     backend = AerSimulator()
 
     results = []
 
-    block_data = im_array[i*block_size:(i+1)*block_size, j*block_size:(j+1)*block_size]
-    qc, Kxor, Kr, Kc, n, q = build_encryption_circuit_for_block(block_data, ITER=ITER_max)
+    for (i, j) in batch_coords:
+        if i*block_size >= im_array.shape[0] or j*block_size >= im_array.shape[1]:
+            continue
+        block_data = im_array[i*block_size:(i+1)*block_size, j*block_size:(j+1)*block_size]
+        qc, Kxor, Kr, Kc, n, q = build_encryption_circuit_for_block(block_data, ITER=ITER_max)
 
-    qc = build_decryption_circuit_for_block(qc, Kxor, Kr, Kc, n, q)
-    qc = qc.decompose(reps=10)
-    cr = ClassicalRegister(2*n+q)
-    qc.add_register(cr)
-    qc.measure(qc.qubits[:2*n+q], cr)
+        qc = build_decryption_circuit_for_block(qc, Kxor, Kr, Kc, n, q)
+        qc = qc.decompose(reps=10)
+        cr = ClassicalRegister(2*n+q)
+        qc.add_register(cr)
+        qc.measure(qc.qubits[:2*n+q], cr)
 
-    job = backend.run(qc, shots=1)
-    result = job.result()
-    counts = result.get_counts()
-    measured_bits = list(counts.keys())[0]
+        job = backend.run(qc, shots=1)
+        result = job.result()
+        counts = result.get_counts()
+        measured_bits = list(counts.keys())[0]
 
-    block_enc = np.zeros((block_size, block_size), dtype=np.uint8)
-    for row in range(block_size):
-        for col in range(block_size):
-            intensity_bits = measured_bits[2*n:2*n+8]
-            intensity = int(intensity_bits, 2)
-            block_enc[row, col] = intensity
+        block_enc = np.zeros((block_size, block_size), dtype=np.uint8)
+        for row in range(block_size):
+            for col in range(block_size):
+                intensity_bits = measured_bits[2*n:2*n+8]
+                intensity = int(intensity_bits, 2)
+                block_enc[row, col] = intensity
 
-    results.append(((i, j), block_enc))
+        results.append(((i, j), block_enc))
 
     return results
 
@@ -162,7 +165,7 @@ def verify_blocks(original_image_path, decrypted_image_path, block_size=16):
         print("Verification failed: Some pixels do not match.")
         return False
 
-# Blockwise process using multiprocessing
+# Blockwise process using multiprocessing with 2x2 bundling
 def blockwise_process(image_path, block_size=16, ITER_max=1, decrypt_en=True):
     start_time = time.time()
 
@@ -179,16 +182,23 @@ def blockwise_process(image_path, block_size=16, ITER_max=1, decrypt_en=True):
 
     enc_full = Image.new('L', (width, height))
 
-    print("Encrypting blocks with multiprocessing and 16x16 block size...")
+    print("Encrypting blocks with multiprocessing and 2x2 bundling...")
 
     pool = multiprocessing.Pool(processes=12)
 
-    tasks = [(i, j, block_size, im_array, ITER_max) for i in range(num_blocks) for j in range(num_blocks)]
+    batches = []
+    for i in range(0, num_blocks, 2):
+        for j in range(0, num_blocks, 2):
+            batch = []
+            for di in range(2):
+                for dj in range(2):
+                    batch.append((i+di, j+dj))
+            batches.append((batch, block_size, im_array, ITER_max))
 
     completed = 0
-    total_tasks = len(tasks)
+    total_tasks = len(batches)
 
-    for batch_results in pool.imap_unordered(process_batch, tasks):
+    for batch_results in pool.imap_unordered(process_batch, batches):
         for (i, j), block_data in batch_results:
             block_img = Image.fromarray(block_data)
             block_img.save(os.path.join(enc_dir, f"block_enc_{i}_{j}.png"))
