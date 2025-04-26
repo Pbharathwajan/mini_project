@@ -1,4 +1,4 @@
-# Fully Corrected blah2.py with Formatted Timer (Minutes + Seconds) and QFT Decomposition Fix
+# Fully Corrected blah2.py with Serial (Non-Multithreaded) Block Processing
 
 import numpy as np
 from scipy.integrate import solve_ivp
@@ -6,7 +6,6 @@ from PIL import Image
 import os
 import math
 import time
-from concurrent.futures import ThreadPoolExecutor
 from qiskit import QuantumCircuit, QuantumRegister, ClassicalRegister
 from qiskit_aer import AerSimulator
 from qiskit.circuit.library import QFT
@@ -125,10 +124,10 @@ def verify_blocks(original_image_path, decrypted_image_path, block_size=8):
     print(f"Total differing pixels: {differences}/{total_pixels}")
 
     if differences == 0:
-        print("✅ Verification successful: Decrypted image matches the original perfectly.")
+        print("Verification successful: Decrypted image matches the original perfectly.")
         return True
     else:
-        print("❌ Verification failed: Some pixels do not match.")
+        print("Verification failed: Some pixels do not match.")
         return False
 
 # Worker function for batch of 2x2 blocks
@@ -143,7 +142,7 @@ def process_batch(i, j, im, block_size, ITER_max, enc_dir, enc_full):
             qc, Kxor, Kr, Kc, n, q = build_encryption_circuit_for_block(block_data, ITER=ITER_max)
 
             qc = build_decryption_circuit_for_block(qc, Kxor, Kr, Kc, n, q)
-            qc = qc.decompose(reps=10)  # Decompose QFT gates!
+            qc = qc.decompose(reps=10)
             cr = ClassicalRegister(2*n+q)
             qc.add_register(cr)
             qc.measure(qc.qubits[:2*n+q], cr)
@@ -166,7 +165,7 @@ def process_batch(i, j, im, block_size, ITER_max, enc_dir, enc_full):
             enc_block.save(enc_block_path)
             enc_full.paste(enc_block, ((j+dj)*block_size, (i+di)*block_size))
 
-# Blockwise process using 2x2 batching with runtime timer
+# Blockwise process using serial processing
 def blockwise_process(image_path, block_size=8, ITER_max=1, decrypt_en=True):
     start_time = time.time()
 
@@ -182,30 +181,25 @@ def blockwise_process(image_path, block_size=8, ITER_max=1, decrypt_en=True):
 
     enc_full = Image.new('L', (width, height))
 
-    print("\n🔴 Encrypting blocks in 2x2 batches...")
+    print("Encrypting blocks in 2x2 batches (serial processing)...")
     enc_bar = Bar('Encryption', max=(num_blocks//2)*(num_blocks//2), suffix='%(percent)d%%')
 
-    with ThreadPoolExecutor(max_workers=6) as executor:
-        futures = []
-        for i in range(0, num_blocks, 2):
-            for j in range(0, num_blocks, 2):
-                futures.append(executor.submit(process_batch, i, j, im, block_size, ITER_max, enc_dir, enc_full))
-        for f in futures:
-            f.result()
+    for i in range(0, num_blocks, 2):
+        for j in range(0, num_blocks, 2):
+            process_batch(i, j, im, block_size, ITER_max, enc_dir, enc_full)
             enc_bar.next()
 
     enc_bar.finish()
     enc_full.save("img_enc.png")
-    print("\nSaved img_enc.png")
+    print("Saved img_enc.png")
 
-    # Verification call
     verify_blocks(image_path, 'img_enc.png', block_size)
 
     end_time = time.time()
     elapsed = end_time - start_time
     minutes = int(elapsed // 60)
     seconds = int(elapsed % 60)
-    print(f"\nTotal encryption-decryption runtime: {minutes} minutes {seconds} seconds")
+    print(f"Total encryption-decryption runtime: {minutes} minutes {seconds} seconds")
 
 if __name__ == '__main__':
     image_path = 'img128.png'
