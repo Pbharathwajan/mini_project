@@ -1,4 +1,4 @@
-# Fully Corrected blah2.py with Multiprocessing Parallelization for High-Core CPUs
+# Fully Corrected blah2.py with 16x16 Block Size and Optimized Multiprocessing
 
 import numpy as np
 from scipy.integrate import solve_ivp
@@ -106,45 +106,40 @@ def build_decryption_circuit_for_block(qc_encrypted, Kxor, Kr, Kc, n, q):
 
     return qc_encrypted
 
-# Worker function for batch of 2x2 blocks
+# Worker function for batch processing
 def process_batch(args):
     i, j, block_size, im_array, ITER_max = args
     backend = AerSimulator()
 
     results = []
 
-    for di in range(2):
-        for dj in range(2):
-            if (i+di)*block_size >= im_array.shape[0] or (j+dj)*block_size >= im_array.shape[1]:
-                continue
-            block_data = im_array[(i+di)*block_size:(i+di+1)*block_size, (j+dj)*block_size:(j+dj+1)*block_size]
-            qc, Kxor, Kr, Kc, n, q = build_encryption_circuit_for_block(block_data, ITER=ITER_max)
+    block_data = im_array[i*block_size:(i+1)*block_size, j*block_size:(j+1)*block_size]
+    qc, Kxor, Kr, Kc, n, q = build_encryption_circuit_for_block(block_data, ITER=ITER_max)
 
-            qc = build_decryption_circuit_for_block(qc, Kxor, Kr, Kc, n, q)
-            qc = qc.decompose(reps=10)
-            cr = ClassicalRegister(2*n+q)
-            qc.add_register(cr)
-            qc.measure(qc.qubits[:2*n+q], cr)
+    qc = build_decryption_circuit_for_block(qc, Kxor, Kr, Kc, n, q)
+    qc = qc.decompose(reps=10)
+    cr = ClassicalRegister(2*n+q)
+    qc.add_register(cr)
+    qc.measure(qc.qubits[:2*n+q], cr)
 
-            job = backend.run(qc, shots=1)
-            result = job.result()
-            counts = result.get_counts()
-            measured_bits = list(counts.keys())[0]
+    job = backend.run(qc, shots=1)
+    result = job.result()
+    counts = result.get_counts()
+    measured_bits = list(counts.keys())[0]
 
-            block_enc = np.zeros((block_size, block_size), dtype=np.uint8)
-            idx = 0
-            for row in range(block_size):
-                for col in range(block_size):
-                    intensity_bits = measured_bits[2*n:2*n+8]
-                    intensity = int(intensity_bits, 2)
-                    block_enc[row, col] = intensity
+    block_enc = np.zeros((block_size, block_size), dtype=np.uint8)
+    for row in range(block_size):
+        for col in range(block_size):
+            intensity_bits = measured_bits[2*n:2*n+8]
+            intensity = int(intensity_bits, 2)
+            block_enc[row, col] = intensity
 
-            results.append(((i+di, j+dj), block_enc))
+    results.append(((i, j), block_enc))
 
     return results
 
 # Verification function
-def verify_blocks(original_image_path, decrypted_image_path, block_size=8):
+def verify_blocks(original_image_path, decrypted_image_path, block_size=16):
     orig = Image.open(original_image_path).convert('L')
     dec = Image.open(decrypted_image_path).convert('L')
 
@@ -168,7 +163,7 @@ def verify_blocks(original_image_path, decrypted_image_path, block_size=8):
         return False
 
 # Blockwise process using multiprocessing
-def blockwise_process(image_path, block_size=8, ITER_max=1, decrypt_en=True):
+def blockwise_process(image_path, block_size=16, ITER_max=1, decrypt_en=True):
     start_time = time.time()
 
     im = Image.open(image_path).convert('L')
@@ -184,11 +179,11 @@ def blockwise_process(image_path, block_size=8, ITER_max=1, decrypt_en=True):
 
     enc_full = Image.new('L', (width, height))
 
-    print("Encrypting blocks in 2x2 batches with multiprocessing...")
+    print("Encrypting blocks with multiprocessing and 16x16 block size...")
 
-    pool = multiprocessing.Pool(processes=14)
+    pool = multiprocessing.Pool(processes=12)
 
-    tasks = [(i, j, block_size, im_array, ITER_max) for i in range(0, num_blocks, 2) for j in range(0, num_blocks, 2)]
+    tasks = [(i, j, block_size, im_array, ITER_max) for i in range(num_blocks) for j in range(num_blocks)]
 
     completed = 0
     total_tasks = len(tasks)
@@ -219,7 +214,7 @@ def blockwise_process(image_path, block_size=8, ITER_max=1, decrypt_en=True):
 
 if __name__ == '__main__':
     image_path = 'img128.png'
-    block_size = 8
+    block_size = 16
     ITER_max = 1
     decrypt_en = True
     blockwise_process(image_path, block_size, ITER_max, decrypt_en)
