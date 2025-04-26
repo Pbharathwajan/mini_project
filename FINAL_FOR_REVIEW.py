@@ -309,5 +309,5 @@ if __name__ == "__main__":
     image_path = "img128.png"
     block_size = 8
     ITER_max = 1
-    decrypt_en = True
+    decrypt_en = False
     blockwise_process(image_path, block_size, ITER_max, decrypt_en)
