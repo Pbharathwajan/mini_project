@@ -1,4 +1,4 @@
-# Corrected blah2.py with Classical XOR Diffusion
+# Fully Corrected blah2.py with Verification after Decryption
 
 import numpy as np
 from scipy.integrate import solve_ivp
@@ -82,8 +82,53 @@ def build_encryption_circuit_for_block(data, ITER=1):
             delta = (-shift if (shift%2)==1 else shift) % (2**n)
             qft_adder(qc, yr, delta)
 
-    qc.measure(qr, cr)
-    return qc, Kxor
+    return qc, Kxor, Kr, Kc, n, q
+
+# Decryption circuit before measurement
+def build_decryption_circuit_for_block(qc_encrypted, Kxor, Kr, Kc, n, q):
+    qr = qc_encrypted.qubits[:2*n+q]
+
+    # Undo XOR diffusion (XOR again)
+    for i in range(q):
+        qc_encrypted.x(qr[i])
+
+    # Undo scrambling
+    xr = qr[q+n : q+2*n]
+    yr = qr[q : q+n]
+
+    for i, shift in reversed(list(enumerate(Kr))):
+        delta = (-(-shift if (shift%2)==1 else shift)) % (2**n)
+        qft_adder(qc_encrypted, xr, delta)
+
+    for j, shift in reversed(list(enumerate(Kc))):
+        delta = (-(-shift if (shift%2)==1 else shift)) % (2**n)
+        qft_adder(qc_encrypted, yr, delta)
+
+    return qc_encrypted
+
+# Verification function
+def verify_blocks(original_image_path, decrypted_image_path, block_size=8):
+    orig = Image.open(original_image_path).convert('L')
+    dec = Image.open(decrypted_image_path).convert('L')
+
+    orig_arr = np.array(orig)
+    dec_arr = np.array(dec)
+
+    if orig_arr.shape != dec_arr.shape:
+        print("Shape mismatch: Cannot verify.")
+        return False
+
+    differences = np.sum(orig_arr != dec_arr)
+    total_pixels = orig_arr.size
+
+    print(f"Total differing pixels: {differences}/{total_pixels}")
+
+    if differences == 0:
+        print("✅ Verification successful: Decrypted image matches the original perfectly.")
+        return True
+    else:
+        print("❌ Verification failed: Some pixels do not match.")
+        return False
 
 # Blockwise process for entire image
 def blockwise_process(image_path, block_size=8, ITER_max=1, decrypt_en=True):
@@ -103,7 +148,12 @@ def blockwise_process(image_path, block_size=8, ITER_max=1, decrypt_en=True):
         for j in range(num_blocks):
             block = im.crop((j*block_size, i*block_size, (j+1)*block_size, (i+1)*block_size))
             block_data = np.array(block)
-            qc, Kxor = build_encryption_circuit_for_block(block_data, ITER=ITER_max)
+            qc, Kxor, Kr, Kc, n, q = build_encryption_circuit_for_block(block_data, ITER=ITER_max)
+
+            qc = build_decryption_circuit_for_block(qc, Kxor, Kr, Kc, n, q)
+            cr = ClassicalRegister(2*n+q)
+            qc.add_register(cr)
+            qc.measure(qc.qubits[:2*n+q], cr)
 
             backend = AerSimulator()
             job = backend.run(qc, shots=1)
@@ -113,13 +163,11 @@ def blockwise_process(image_path, block_size=8, ITER_max=1, decrypt_en=True):
 
             block_enc = np.zeros((block_size, block_size), dtype=np.uint8)
             idx = 0
-            n = int(np.log2(block_size))
             for row in range(block_size):
                 for col in range(block_size):
                     intensity_bits = measured_bits[2*n:2*n+8]
                     intensity = int(intensity_bits, 2)
-                    # Apply classical XOR with Kxor
-                    block_enc[row, col] = intensity ^ Kxor[row, col]
+                    block_enc[row, col] = intensity
 
             enc_block = Image.fromarray(block_enc)
             enc_block_path = os.path.join(enc_dir, f"block_enc_{i}_{j}.png")
@@ -129,9 +177,12 @@ def blockwise_process(image_path, block_size=8, ITER_max=1, decrypt_en=True):
     enc_full.save("img_enc.png")
     print("Saved img_enc.png")
 
+    # Verification call
+    verify_blocks(image_path, 'img_enc.png', block_size)
+
 if __name__ == '__main__':
     image_path = 'img128.png'
     block_size = 8
     ITER_max = 1
-    decrypt_en = False
+    decrypt_en = True
     blockwise_process(image_path, block_size, ITER_max, decrypt_en)
