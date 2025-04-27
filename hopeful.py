@@ -110,7 +110,7 @@ def xor_diff(qc, kx, n):
 
             for b, bit in enumerate(xb):
                 if bit == '1':
-                    qc.mcx(pq, iq[b])
+                    qc.cx(pq[0], iq[b])  # use first position qubit as dummy control
 
             if flip_qubits:
                 qc.x(flip_qubits)
