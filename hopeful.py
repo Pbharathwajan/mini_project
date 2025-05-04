@@ -28,41 +28,53 @@ def generate_keys(n):
 
 # FIXED: Encode image into NEQR with corrected intensity encoding
 def encode_image(img_block, n):
-    pq = QuantumRegister(2*n, 'pos')
-    iq = QuantumRegister(8, 'intensity')
+    """
+    Encode an image block into a NEQR quantum circuit.
+
+    Args:
+        img_block: 2D numpy array of grayscale pixel values (0-255).
+        n: Number of qubits for row/column (block size = 2^n x 2^n).
+
+    Returns:
+        QuantumCircuit encoding the image block in NEQR format.
+    """
+    # Quantum registers: position (2n) and intensity (8)
+    pq = QuantumRegister(2*n, 'pos')      # Position: row (n) + col (n)
+    iq = QuantumRegister(8, 'intensity')  # Intensity: 8 bits for grayscale
     qc = QuantumCircuit(pq, iq)
 
-    # Apply Hadamard to position qubits
+    # Apply Hadamard to all position qubits to create superposition
     qc.h(pq)
     qc.barrier()
 
     rows, cols = img_block.shape
+
     for row in range(rows):
         for col in range(cols):
-            # Convert position to binary
-            pb = f"{row:0{n}b}{col:0{n}b}"
-            
-            # Flip qubits for '0' bits in position
-            flip_qubits = [pq[i] for i, bit in enumerate(pb) if bit == '0']
+            # Binary representation of position
+            pos_bits = f"{row:0{n}b}{col:0{n}b}"
+
+            # Flip qubits for '0' bits in position (so that all-1s match)
+            flip_qubits = [pq[i] for i, bit in enumerate(pos_bits) if bit == '0']
             if flip_qubits:
                 qc.x(flip_qubits)
-            
-            # Convert pixel intensity to binary (MSB first)
-            # FIXED: Ensure proper bit ordering for intensity
-            ib = format(img_block[row, col], '08b')
-            
-            # Apply controlled operations for each intensity bit
-            for b, bit in enumerate(ib):
+
+            # Binary representation of pixel intensity
+            intensity_bits = format(img_block[row, col], '08b')[::-1]  # LSB first
+
+            # For each '1' in intensity, apply MCX from all position qubits to intensity qubit
+            for idx, bit in enumerate(intensity_bits):
                 if bit == '1':
-                    qc.mcx(list(pq), iq[b])
-            
-            # Unflip position qubits
+                    qc.mcx(list(pq), iq[idx])
+
+            # Unflip the position qubits
             if flip_qubits:
                 qc.x(flip_qubits)
-            
+
             qc.barrier()
-    
+
     return qc
+
 
 # Scramble
 def scramble(qc, kr, kc, ancilla, workspace, n):
