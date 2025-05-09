@@ -335,7 +335,7 @@ def blockwise_process(image_path, block_size, ITER_max, decrypt_en):
     if decrypt_en:
         final_pil.save("decrypted_image.png") # Saves as decrypted if flag is True
     else:
-        final_pil.save("encrypted_image.png") # Saves as encrypted if flag is False
+        final_pil.save("encrypted_op_image.png") # Saves as encrypted if flag is False
 
     return # Function completes
 
