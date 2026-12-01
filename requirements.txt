@@ -1,0 +1,8 @@
+numpy
+scipy
+pillow
+matplotlib
+opencv-python
+qiskit
+qiskit-aer
+jupyter
